@@ -6,7 +6,11 @@
 
 /* Helpers common across multiple parts of woff2 */
 
+#include <stddef.h>
+#include <stdint.h>
+
 #include <algorithm>
+#include <limits>
 
 #include "./woff2_common.h"
 
@@ -45,6 +49,25 @@ size_t CollectionHeaderSize(uint32_t header_version, uint32_t num_fonts) {
       + 4 * num_fonts;  // OffsetTable[numFonts]
   }
   return size;
+}
+
+uint64_t ComputeTtcOffsetToFirstTable(uint32_t header_version,
+                                      uint32_t num_fonts,
+                                      uint64_t total_subfont_tables) {
+  return static_cast<uint64_t>(
+             CollectionHeaderSize(header_version, num_fonts)) +
+         static_cast<uint64_t>(kSfntHeaderSize) * num_fonts +
+         static_cast<uint64_t>(kSfntEntrySize) * total_subfont_tables;
+}
+
+bool CheckedHeaderSize(uint64_t header_size, size_t* out_size) {
+  static_assert(sizeof(size_t) >= sizeof(uint32_t),
+                "size_t must be at least 32 bits");
+  if (PREDICT_FALSE(header_size > std::numeric_limits<uint32_t>::max())) {
+    return false;
+  }
+  *out_size = static_cast<size_t>(header_size);
+  return true;
 }
 
 } // namespace woff2

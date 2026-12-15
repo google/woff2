@@ -895,11 +895,13 @@ uint64_t ComputeOffsetToFirstTable(const WOFF2Header& hdr) {
   uint64_t offset = kSfntHeaderSize +
     kSfntEntrySize * static_cast<uint64_t>(hdr.num_tables);
   if (hdr.header_version) {
-    offset = CollectionHeaderSize(hdr.header_version, hdr.ttc_fonts.size())
-      + kSfntHeaderSize * hdr.ttc_fonts.size();
+    uint64_t total_subfont_tables = 0;
     for (const auto& ttc_font : hdr.ttc_fonts) {
-      offset += kSfntEntrySize * ttc_font.table_indices.size();
+      total_subfont_tables += ttc_font.table_indices.size();
     }
+    offset = ComputeTtcOffsetToFirstTable(
+        hdr.header_version, static_cast<uint32_t>(hdr.ttc_fonts.size()),
+        total_subfont_tables);
   }
   return offset;
 }
@@ -1206,7 +1208,12 @@ bool ReadWOFF2Header(const uint8_t* data, size_t length, WOFF2Header* hdr) {
     }
   }
 
-  const uint64_t first_table_offset = ComputeOffsetToFirstTable(*hdr);
+  size_t first_table_offset = 0;
+  if (PREDICT_FALSE(
+          !CheckedHeaderSize(ComputeOffsetToFirstTable(*hdr),
+                             &first_table_offset))) {
+    return FONT_COMPRESSION_FAILURE();
+  }
 
   hdr->compressed_offset = file.offset();
   if (PREDICT_FALSE(hdr->compressed_offset >
@@ -1255,7 +1262,12 @@ bool ReadWOFF2Header(const uint8_t* data, size_t length, WOFF2Header* hdr) {
 // Write everything before the actual table data
 bool WriteHeaders(const uint8_t* data, size_t length, RebuildMetadata* metadata,
                   WOFF2Header* hdr, WOFF2Out* out) {
-  std::vector<uint8_t> output(ComputeOffsetToFirstTable(*hdr), 0);
+  size_t header_size = 0;
+  if (PREDICT_FALSE(
+          !CheckedHeaderSize(ComputeOffsetToFirstTable(*hdr), &header_size))) {
+    return FONT_COMPRESSION_FAILURE();
+  }
+  std::vector<uint8_t> output(header_size, 0);
 
   // Re-order tables in output (OTSpec) order
   std::vector<Table> sorted_tables(hdr->tables);
