@@ -56,6 +56,17 @@ struct Table {
 // True Type Collections
 size_t CollectionHeaderSize(uint32_t header_version, uint32_t num_fonts);
 
+// Computes the TrueType Collection (TTC) header size (offset to the first
+// table) in 64-bit arithmetic from the collection version, sub-font count,
+// and total table directory entries across all sub-fonts.
+uint64_t ComputeTtcOffsetToFirstTable(uint32_t header_version,
+                                      uint32_t num_fonts,
+                                      uint64_t total_subfont_tables);
+
+// Verifies that a computed SFNT/TTC header size fits in uint32_t (and size_t)
+// and writes the validated size to *out_size.
+bool CheckedHeaderSize(uint64_t header_size, size_t* out_size);
+
 // Compute checksum over size bytes of buf
 uint32_t ComputeULongSum(const uint8_t* buf, size_t size);
 
