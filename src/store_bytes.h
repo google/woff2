@@ -46,6 +46,7 @@ inline void Store16(int val, size_t* offset, uint8_t* dst) {
 
 inline void StoreBytes(const uint8_t* data, size_t len,
                        size_t* offset, uint8_t* dst) {
+  if (len == 0) return;
   memcpy(&dst[*offset], data, len);
   *offset += len;
 }

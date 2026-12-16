@@ -44,7 +44,8 @@ bool WriteNormalizedLoca(int index_fmt, int num_glyphs, Font* font) {
   loca_table->buffer.resize(Round4(num_glyphs + 1) * glyph_sz);
   loca_table->length = (num_glyphs + 1) * glyph_sz;
 
-  uint8_t* glyf_dst = num_glyphs ? &glyf_table->buffer[0] : NULL;
+  uint8_t* glyf_dst =
+      glyf_table->buffer.empty() ? nullptr : &glyf_table->buffer[0];
   uint8_t* loca_dst = &loca_table->buffer[0];
   uint32_t glyf_offset = 0;
   size_t loca_offset = 0;
@@ -58,8 +59,11 @@ bool WriteNormalizedLoca(int index_fmt, int num_glyphs, Font* font) {
         (glyph_size > 0 && !ReadGlyph(glyph_data, glyph_size, &glyph))) {
       return FONT_COMPRESSION_FAILURE();
     }
-    size_t glyf_dst_size = glyf_table->buffer.size() - glyf_offset;
-    if (!StoreGlyph(glyph, glyf_dst + glyf_offset, &glyf_dst_size)) {
+    size_t glyf_dst_size = glyf_offset < glyf_table->buffer.size()
+                               ? glyf_table->buffer.size() - glyf_offset
+                               : 0;
+    uint8_t* glyph_dst = glyf_dst_size > 0 ? glyf_dst + glyf_offset : nullptr;
+    if (!StoreGlyph(glyph, glyph_dst, &glyf_dst_size)) {
       return FONT_COMPRESSION_FAILURE();
     }
     glyf_dst_size = Round4(glyf_dst_size);
