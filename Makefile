@@ -39,6 +39,8 @@ BROTLI_OBJS = $(COMMONOBJ) $(ENCOBJ) $(DECOBJ)
 OBJS = $(patsubst %, $(SRCDIR)/%, $(OUROBJ))
 EXECUTABLES=woff2_compress woff2_decompress woff2_info
 EXE_OBJS=$(patsubst %, $(SRCDIR)/%.o, $(EXECUTABLES))
+TESTS=normalize_test
+TEST_OBJS=$(patsubst %, tests/%.o, $(TESTS))
 ARCHIVES=convert_woff2ttf_fuzzer convert_woff2ttf_fuzzer_new_entry
 ARCHIVE_OBJS=$(patsubst %, $(SRCDIR)/%.o, $(ARCHIVES))
 
@@ -55,6 +57,13 @@ $(ARCHIVES) : $(ARCHIVE_OBJS) $(OBJS) $(BROTLI_OBJS)
 $(EXECUTABLES) : $(EXE_OBJS) $(OBJS) $(BROTLI_OBJS)
 	$(CXX) $(LFLAGS) $(OBJS) $(BROTLI_OBJS) $(SRCDIR)/$@.o -o $@
 
+$(TESTS) : $(TEST_OBJS) $(OBJS) $(BROTLI_OBJS)
+	$(CXX) $(LFLAGS) $(OBJS) $(BROTLI_OBJS) tests/$@.o -o $@
+
+test : $(TESTS)
+	@for t in $(TESTS); do ./$$t || exit 1; done
+
 clean :
 	rm -f $(OBJS) $(BROTLI_OBJS) $(EXE_OBJS) $(EXECUTABLES) \
+	      $(TEST_OBJS) $(TESTS) \
 	      $(ARCHIVE_OBJS) $(patsubst %, $(SRCDIR)/%.a, $(ARCHIVES))

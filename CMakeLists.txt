@@ -105,6 +105,16 @@ target_link_libraries(convert_woff2ttf_fuzzer woff2dec)
 add_library(convert_woff2ttf_fuzzer_new_entry STATIC src/convert_woff2ttf_fuzzer_new_entry.cc)
 target_link_libraries(convert_woff2ttf_fuzzer_new_entry woff2dec)
 
+# Unit tests
+if (CMAKE_PROJECT_NAME STREQUAL PROJECT_NAME)
+  include(CTest)
+  if (BUILD_TESTING)
+    add_executable(normalize_test tests/normalize_test.cc)
+    target_link_libraries(normalize_test woff2enc woff2dec)
+    add_test(NAME normalize_test COMMAND normalize_test)
+  endif()
+endif()
+
 # PC files
 include(CMakeParseArguments)
 
