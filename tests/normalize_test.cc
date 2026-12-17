@@ -196,6 +196,137 @@ bool TestSucceedsWithZeroGlyphs() {
   return true;
 }
 
+bool TestFailedCollectionNormalizationDoesNotDangleSharedDsig() {
+  // 2-font TTC v1.0 where both sub-fonts share a 'DSIG' table, and Font 0 has
+  // 'glyf' without 'loca' so NormalizeFontCollection fails on Font 0.
+  const uint32_t font0_dir = 20;
+  const uint32_t font0_dir_len = kSfntHeaderSize + 3 * kSfntEntrySize;  // 60
+  const uint32_t font1_dir = font0_dir + font0_dir_len;                 // 80
+  const uint32_t font1_dir_len = kSfntHeaderSize + 2 * kSfntEntrySize;  // 44
+  const uint32_t dsig_off = font1_dir + font1_dir_len;                  // 124
+  const uint32_t dsig_len = 4;
+  const uint32_t head_off = dsig_off + dsig_len;  // 128
+  const uint32_t head_len = 52;
+  const uint32_t glyf_off = head_off + head_len;  // 180
+  const uint32_t glyf_len = 16;
+  std::vector<uint8_t> ttc(glyf_off + glyf_len, 0);
+
+  WriteU32BE(&ttc[0], kTtcFontFlavor);
+  WriteU32BE(&ttc[4], 0x00010000);  // version 1.0
+  WriteU32BE(&ttc[8], 2);           // numFonts = 2
+  WriteU32BE(&ttc[12], font0_dir);
+  WriteU32BE(&ttc[16], font1_dir);
+
+  auto write_entry = [&](uint32_t entry_off, uint32_t tag, uint32_t off,
+                         uint32_t len) {
+    WriteU32BE(&ttc[entry_off + 0], tag);
+    WriteU32BE(&ttc[entry_off + 8], off);
+    WriteU32BE(&ttc[entry_off + 12], len);
+  };
+
+  // Font 0 directory: DSIG, glyf, head (no loca -> normalization fails).
+  WriteU32BE(&ttc[font0_dir + 0], 0x00010000);
+  WriteU16BE(&ttc[font0_dir + 4], 3);
+  write_entry(font0_dir + kSfntHeaderSize + 0 * kSfntEntrySize, kDsigTableTag,
+              dsig_off, dsig_len);
+  write_entry(font0_dir + kSfntHeaderSize + 1 * kSfntEntrySize, kGlyfTableTag,
+              glyf_off, glyf_len);
+  write_entry(font0_dir + kSfntHeaderSize + 2 * kSfntEntrySize, kHeadTableTag,
+              head_off, head_len);
+
+  // Font 1 directory: shared DSIG and shared head.
+  WriteU32BE(&ttc[font1_dir + 0], 0x00010000);
+  WriteU16BE(&ttc[font1_dir + 4], 2);
+  write_entry(font1_dir + kSfntHeaderSize + 0 * kSfntEntrySize, kDsigTableTag,
+              dsig_off, dsig_len);
+  write_entry(font1_dir + kSfntHeaderSize + 1 * kSfntEntrySize, kHeadTableTag,
+              head_off, head_len);
+
+  FontCollection collection;
+  EXPECT_TRUE(ReadFontCollection(ttc.data(), ttc.size(), &collection));
+  EXPECT_TRUE(collection.fonts[1].FindTable(kDsigTableTag) != nullptr);
+  EXPECT_TRUE(collection.fonts[1].FindTable(kDsigTableTag)->IsReused());
+
+  EXPECT_FALSE(NormalizeFontCollection(&collection));
+  EXPECT_TRUE(collection.fonts[0].FindTable(kDsigTableTag) == nullptr);
+  EXPECT_TRUE(collection.fonts[1].FindTable(kDsigTableTag) == nullptr);
+
+  const size_t out_size = FontCollectionFileSize(collection);
+  std::vector<uint8_t> out(out_size);
+  EXPECT_TRUE(WriteFontCollection(collection, out.data(), out.size()));
+  return true;
+}
+
+bool TestFailedMiddleSubfontNormalizationDoesNotDangleSharedDsig() {
+  // 3-font TTC v1.0 where all three sub-fonts share a 'DSIG' table; Font 0
+  // normalizes cleanly, Font 1 fails (missing 'head'), and Font 2 is never
+  // reached by per-font normalization.
+  const uint32_t font0_dir = 24;
+  const uint32_t font0_dir_len = kSfntHeaderSize + 2 * kSfntEntrySize;  // 44
+  const uint32_t font1_dir = font0_dir + font0_dir_len;                 // 68
+  const uint32_t font1_dir_len = kSfntHeaderSize + 1 * kSfntEntrySize;  // 28
+  const uint32_t font2_dir = font1_dir + font1_dir_len;                 // 96
+  const uint32_t font2_dir_len = kSfntHeaderSize + 2 * kSfntEntrySize;  // 44
+  const uint32_t dsig_off = font2_dir + font2_dir_len;                  // 140
+  const uint32_t dsig_len = 4;
+  const uint32_t head_off = dsig_off + dsig_len;  // 144
+  const uint32_t head_len = 52;
+  std::vector<uint8_t> ttc(head_off + head_len, 0);
+
+  WriteU32BE(&ttc[0], kTtcFontFlavor);
+  WriteU32BE(&ttc[4], 0x00010000);  // version 1.0
+  WriteU32BE(&ttc[8], 3);           // numFonts = 3
+  WriteU32BE(&ttc[12], font0_dir);
+  WriteU32BE(&ttc[16], font1_dir);
+  WriteU32BE(&ttc[20], font2_dir);
+
+  auto write_entry = [&](uint32_t entry_off, uint32_t tag, uint32_t off,
+                         uint32_t len) {
+    WriteU32BE(&ttc[entry_off + 0], tag);
+    WriteU32BE(&ttc[entry_off + 8], off);
+    WriteU32BE(&ttc[entry_off + 12], len);
+  };
+
+  // Font 0: DSIG + head (normalizes cleanly).
+  WriteU32BE(&ttc[font0_dir + 0], 0x00010000);
+  WriteU16BE(&ttc[font0_dir + 4], 2);
+  write_entry(font0_dir + kSfntHeaderSize + 0 * kSfntEntrySize, kDsigTableTag,
+              dsig_off, dsig_len);
+  write_entry(font0_dir + kSfntHeaderSize + 1 * kSfntEntrySize, kHeadTableTag,
+              head_off, head_len);
+
+  // Font 1: shared DSIG only (no head -> MakeEditableBuffer fails).
+  WriteU32BE(&ttc[font1_dir + 0], 0x00010000);
+  WriteU16BE(&ttc[font1_dir + 4], 1);
+  write_entry(font1_dir + kSfntHeaderSize + 0 * kSfntEntrySize, kDsigTableTag,
+              dsig_off, dsig_len);
+
+  // Font 2: shared DSIG + shared head.
+  WriteU32BE(&ttc[font2_dir + 0], 0x00010000);
+  WriteU16BE(&ttc[font2_dir + 4], 2);
+  write_entry(font2_dir + kSfntHeaderSize + 0 * kSfntEntrySize, kDsigTableTag,
+              dsig_off, dsig_len);
+  write_entry(font2_dir + kSfntHeaderSize + 1 * kSfntEntrySize, kHeadTableTag,
+              head_off, head_len);
+
+  FontCollection collection;
+  EXPECT_TRUE(ReadFontCollection(ttc.data(), ttc.size(), &collection));
+  EXPECT_TRUE(collection.fonts[1].FindTable(kDsigTableTag) != nullptr);
+  EXPECT_TRUE(collection.fonts[1].FindTable(kDsigTableTag)->IsReused());
+  EXPECT_TRUE(collection.fonts[2].FindTable(kDsigTableTag) != nullptr);
+  EXPECT_TRUE(collection.fonts[2].FindTable(kDsigTableTag)->IsReused());
+
+  EXPECT_FALSE(NormalizeFontCollection(&collection));
+  EXPECT_TRUE(collection.fonts[0].FindTable(kDsigTableTag) == nullptr);
+  EXPECT_TRUE(collection.fonts[1].FindTable(kDsigTableTag) == nullptr);
+  EXPECT_TRUE(collection.fonts[2].FindTable(kDsigTableTag) == nullptr);
+
+  const size_t out_size = FontCollectionFileSize(collection);
+  std::vector<uint8_t> out(out_size);
+  EXPECT_TRUE(WriteFontCollection(collection, out.data(), out.size()));
+  return true;
+}
+
 }  // namespace
 }  // namespace woff2
 
@@ -210,6 +341,12 @@ int main() {
     return 1;
   }
   if (!woff2::TestSucceedsWithZeroGlyphs()) {
+    return 1;
+  }
+  if (!woff2::TestFailedCollectionNormalizationDoesNotDangleSharedDsig()) {
+    return 1;
+  }
+  if (!woff2::TestFailedMiddleSubfontNormalizationDoesNotDangleSharedDsig()) {
     return 1;
   }
   printf("All normalize_test checks passed.\n");
