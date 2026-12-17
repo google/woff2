@@ -277,6 +277,13 @@ bool NormalizeFontCollection(FontCollection* font_collection) {
     return NormalizeFont(&font_collection->fonts[0]);
   }
 
+  // Strip 'DSIG' from every sub-font before per-font normalization, so a
+  // failure part-way through cannot leave other sub-fonts pointing at an
+  // erased shared table.
+  for (auto& font : font_collection->fonts) {
+    RemoveDigitalSignature(&font);
+  }
+
   uint32_t offset = CollectionHeaderSize(font_collection->header_version,
     font_collection->fonts.size());
   for (auto& font : font_collection->fonts) {
