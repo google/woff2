@@ -443,7 +443,11 @@ fprintf(stderr, "Missing table index for offset 0x%08x\n",
   // compressed data format (http://www.w3.org/TR/WOFF2/#table_format)
 
   StoreBytes(&compression_buf[0], total_compressed_length, &offset, result);
-  offset = Round4(offset);
+  size_t padded_offset = Round4(offset);
+  if (padded_offset > offset) {
+    std::memset(result + offset, 0, padded_offset - offset);
+    offset = padded_offset;
+  }
 
   StoreBytes(compressed_metadata_buf.data(), compressed_metadata_buf_length,
              &offset, result);
