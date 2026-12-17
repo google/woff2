@@ -25,10 +25,8 @@ const int FLAG_WE_HAVE_INSTRUCTIONS = 1 << 8;
 const int FLAG_OVERLAP_SIMPLE_BITMAP = 1 << 0;
 
 void WriteBytes(std::vector<uint8_t>* out, const uint8_t* data, size_t len) {
-  if (len == 0) return;
-  size_t offset = out->size();
-  out->resize(offset + len);
-  memcpy(&(*out)[offset], data, len);
+  if (len == 0 || data == nullptr) return;
+  out->insert(out->end(), data, data + len);
 }
 
 void WriteBytes(std::vector<uint8_t>* out, const std::vector<uint8_t>& in) {
