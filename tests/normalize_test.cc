@@ -327,6 +327,46 @@ bool TestFailedMiddleSubfontNormalizationDoesNotDangleSharedDsig() {
   return true;
 }
 
+bool TestWritesNormalizedFontWithEmptyGlyfTable() {
+  for (size_t num_empty_glyphs : {size_t{0}, size_t{3}}) {
+    const std::vector<uint8_t> sfnt =
+        BuildExpandingGlyphsSfnt(0, num_empty_glyphs);
+    Font font;
+    EXPECT_TRUE(ReadFont(sfnt.data(), sfnt.size(), &font));
+    EXPECT_TRUE(NormalizeFont(&font));
+    const Font::Table* glyf = font.FindTable(kGlyfTableTag);
+    EXPECT_TRUE(glyf != nullptr);
+    EXPECT_EQ(glyf->length, 0u);
+    EXPECT_EQ(glyf->data, nullptr);
+
+    std::vector<uint8_t> out(FontFileSize(font), 0);
+    EXPECT_TRUE(WriteFont(font, out.data(), out.size()));
+
+    Font roundtripped;
+    EXPECT_TRUE(ReadFont(out.data(), out.size(), &roundtripped));
+    const Font::Table* rt_glyf = roundtripped.FindTable(kGlyfTableTag);
+    EXPECT_TRUE(rt_glyf != nullptr);
+    EXPECT_EQ(rt_glyf->length, 0u);
+    EXPECT_EQ(NumGlyphs(roundtripped), static_cast<int>(num_empty_glyphs));
+  }
+  return true;
+}
+
+bool TestWriteFontRejectsNonEmptyTableWithNullData() {
+  const std::vector<uint8_t> sfnt = BuildExpandingGlyphsSfnt(0, 0);
+  Font font;
+  EXPECT_TRUE(ReadFont(sfnt.data(), sfnt.size(), &font));
+  EXPECT_TRUE(NormalizeFont(&font));
+  Font::Table* glyf = font.FindTable(kGlyfTableTag);
+  EXPECT_TRUE(glyf != nullptr);
+  glyf->length = 4;
+  glyf->data = nullptr;
+
+  std::vector<uint8_t> out(FontFileSize(font), 0);
+  EXPECT_FALSE(WriteFont(font, out.data(), out.size()));
+  return true;
+}
+
 }  // namespace
 }  // namespace woff2
 
@@ -347,6 +387,12 @@ int main() {
     return 1;
   }
   if (!woff2::TestFailedMiddleSubfontNormalizationDoesNotDangleSharedDsig()) {
+    return 1;
+  }
+  if (!woff2::TestWritesNormalizedFontWithEmptyGlyfTable()) {
+    return 1;
+  }
+  if (!woff2::TestWriteFontRejectsNonEmptyTableWithNullData()) {
     return 1;
   }
   printf("All normalize_test checks passed.\n");
