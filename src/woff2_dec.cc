@@ -412,6 +412,10 @@ bool ReconstructGlyf(const uint8_t* data, Table* glyf_table,
   uint16_t version;
   std::vector<std::pair<const uint8_t*, size_t> > substreams(kNumSubStreams);
   const size_t glyf_start = out->Size();
+  if (PREDICT_FALSE(static_cast<uint64_t>(glyf_start) >
+                    std::numeric_limits<uint32_t>::max())) {
+    return FONT_COMPRESSION_FAILURE();
+  }
 
   if (PREDICT_FALSE(!file.ReadU16(&version))) {
     return FONT_COMPRESSION_FAILURE();
@@ -642,7 +646,13 @@ bool ReconstructGlyf(const uint8_t* data, Table* glyf_table,
       }
     }
 
-    loca_values[i] = out->Size() - glyf_start;
+    const size_t cur_out_size = out->Size();
+    if (PREDICT_FALSE(static_cast<uint64_t>(cur_out_size) >
+                          std::numeric_limits<uint32_t>::max() ||
+                      cur_out_size < glyf_start)) {
+      return FONT_COMPRESSION_FAILURE();
+    }
+    loca_values[i] = static_cast<uint32_t>(cur_out_size - glyf_start);
     if (PREDICT_FALSE(!out->Write(glyph_buf.get(), glyph_size))) {
       return FONT_COMPRESSION_FAILURE();
     }
@@ -664,15 +674,29 @@ bool ReconstructGlyf(const uint8_t* data, Table* glyf_table,
   }
 
   // glyf_table dst_offset was set by ReconstructFont
-  glyf_table->dst_length = out->Size() - glyf_table->dst_offset;
-  loca_table->dst_offset = out->Size();
+  const size_t glyf_end = out->Size();
+  if (PREDICT_FALSE(static_cast<uint64_t>(glyf_end) >
+                        std::numeric_limits<uint32_t>::max() ||
+                    glyf_end < glyf_table->dst_offset)) {
+    return FONT_COMPRESSION_FAILURE();
+  }
+  glyf_table->dst_length =
+      static_cast<uint32_t>(glyf_end - glyf_table->dst_offset);
+  loca_table->dst_offset = static_cast<uint32_t>(glyf_end);
   // loca[n] will be equal the length of the glyph data ('glyf') table
   loca_values[info->num_glyphs] = glyf_table->dst_length;
   if (PREDICT_FALSE(!StoreLoca(loca_values, info->index_format, loca_checksum,
       out))) {
     return FONT_COMPRESSION_FAILURE();
   }
-  loca_table->dst_length = out->Size() - loca_table->dst_offset;
+  const size_t loca_end = out->Size();
+  if (PREDICT_FALSE(static_cast<uint64_t>(loca_end) >
+                        std::numeric_limits<uint32_t>::max() ||
+                    loca_end < loca_table->dst_offset)) {
+    return FONT_COMPRESSION_FAILURE();
+  }
+  loca_table->dst_length =
+      static_cast<uint32_t>(loca_end - loca_table->dst_offset);
 
   return true;
 }
@@ -929,6 +953,10 @@ bool ReconstructFont(uint8_t* transformed_buf,
                      size_t font_index,
                      WOFF2Out* out) {
   size_t dest_offset = out->Size();
+  if (PREDICT_FALSE(static_cast<uint64_t>(dest_offset) >
+                    std::numeric_limits<uint32_t>::max())) {
+    return FONT_COMPRESSION_FAILURE();
+  }
   uint8_t table_entry[12];
   WOFF2FontInfo* info = &metadata->font_infos[font_index];
   std::vector<Table*> tables = Tables(hdr, font_index);
@@ -994,7 +1022,7 @@ bool ReconstructFont(uint8_t* transformed_buf,
           // checkSumAdjustment = 0
           StoreU32(transformed_buf + table.src_offset, 8, 0);
         }
-        table.dst_offset = dest_offset;
+        table.dst_offset = static_cast<uint32_t>(dest_offset);
         checksum = ComputeULongSum(transformed_buf + table.src_offset,
                                    table.src_length);
         if (PREDICT_FALSE(!out->Write(transformed_buf + table.src_offset,
@@ -1003,7 +1031,7 @@ bool ReconstructFont(uint8_t* transformed_buf,
         }
       } else {
         if (table.tag == kGlyfTableTag) {
-          table.dst_offset = dest_offset;
+          table.dst_offset = static_cast<uint32_t>(dest_offset);
 
           Table* loca_table = FindTable(&tables, kLocaTableTag);
           if (PREDICT_FALSE(!ReconstructGlyf(transformed_buf + table.src_offset,
@@ -1014,7 +1042,7 @@ bool ReconstructFont(uint8_t* transformed_buf,
           // All the work was done by ReconstructGlyf. We already know checksum.
           checksum = loca_checksum;
         } else if (table.tag == kHmtxTableTag) {
-          table.dst_offset = dest_offset;
+          table.dst_offset = static_cast<uint32_t>(dest_offset);
           // Tables are sorted so all the info we need has been gathered.
           if (PREDICT_FALSE(!ReconstructTransformedHmtx(
               transformed_buf + table.src_offset, table.src_length,
@@ -1048,11 +1076,15 @@ bool ReconstructFont(uint8_t* transformed_buf,
       return FONT_COMPRESSION_FAILURE();
     }
 
-    if (PREDICT_FALSE(static_cast<uint64_t>(table.dst_offset + table.dst_length)
-        > out->Size())) {
+    const size_t out_size = out->Size();
+    if (PREDICT_FALSE(static_cast<uint64_t>(out_size) >
+                          std::numeric_limits<uint32_t>::max() ||
+                      static_cast<uint64_t>(table.dst_offset) +
+                              table.dst_length >
+                          out_size)) {
       return FONT_COMPRESSION_FAILURE();
     }
-    dest_offset = out->Size();
+    dest_offset = out_size;
   }
 
   // Update 'head' checkSumAdjustment. We already set it to 0 and summed font.
@@ -1063,8 +1095,11 @@ bool ReconstructFont(uint8_t* transformed_buf,
     }
     uint8_t checksum_adjustment[4];
     StoreU32(checksum_adjustment, 0, 0xB1B0AFBA - font_checksum);
-    if (PREDICT_FALSE(!out->Write(checksum_adjustment,
-                                  head_table->dst_offset + 8, 4))) {
+    if (PREDICT_FALSE(
+            !out->Write(checksum_adjustment,
+                        static_cast<size_t>(head_table->dst_offset) +
+                            kCheckSumAdjustmentOffset,
+                        4))) {
       return FONT_COMPRESSION_FAILURE();
     }
   }
