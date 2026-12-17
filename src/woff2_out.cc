@@ -18,7 +18,20 @@ bool WOFF2StringOut::Write(const void *buf, size_t n) {
 }
 
 bool WOFF2StringOut::Write(const void *buf, size_t offset, size_t n) {
+  if (buf_ == nullptr) {
+    return false;
+  }
   if (offset > max_size_ || n > max_size_ - offset) {
+    return false;
+  }
+  if (n == 0) {
+    if (offset > buf_->size()) {
+      buf_->append(offset - buf_->size(), 0);
+    }
+    offset_ = std::max(offset_, offset);
+    return true;
+  }
+  if (buf == nullptr) {
     return false;
   }
   if (offset == buf_->size()) {
@@ -52,6 +65,16 @@ bool WOFF2MemoryOut::Write(const void *buf, size_t n) {
 
 bool WOFF2MemoryOut::Write(const void *buf, size_t offset, size_t n) {
   if (offset > buf_size_ || n > buf_size_ - offset) {
+    return false;
+  }
+  if (n == 0) {
+    if (buf_ == nullptr && buf_size_ > 0) {
+      return false;
+    }
+    offset_ = std::max(offset_, offset);
+    return true;
+  }
+  if (buf_ == nullptr || buf == nullptr) {
     return false;
   }
   std::memcpy(buf_ + offset, buf, n);
