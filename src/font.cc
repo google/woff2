@@ -249,13 +249,20 @@ bool WriteTable(const Font::Table& table, size_t* offset, uint8_t* dst,
         dst_size < table.offset + table.length) {
       return FONT_COMPRESSION_FAILURE();
     }
-    memcpy(dst + table.offset, table.data, table.length);
+    if (table.length > 0) {
+      if (table.data == NULL) {
+        return FONT_COMPRESSION_FAILURE();
+      }
+      memcpy(dst + table.offset, table.data, table.length);
+    }
     size_t padding_size = (4 - (table.length & 3)) & 3;
     if (table.offset + table.length + padding_size < padding_size ||
         dst_size < table.offset + table.length + padding_size) {
       return FONT_COMPRESSION_FAILURE();
     }
-    memset(dst + table.offset + table.length, 0, padding_size);
+    if (padding_size > 0) {
+      memset(dst + table.offset + table.length, 0, padding_size);
+    }
   }
   return true;
 }

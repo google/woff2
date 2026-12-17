@@ -97,10 +97,15 @@ bool MakeEditableBuffer(Font* font, int tableTag) {
   if (table->IsReused()) {
     return true;
   }
-  int sz = Round4(table->length);
+  size_t sz = Round4(table->length);
   table->buffer.resize(sz);
-  uint8_t* buf = &table->buffer[0];
-  memcpy(buf, table->data, table->length);
+  uint8_t* buf = table->buffer.empty() ? NULL : &table->buffer[0];
+  if (table->length > 0) {
+    if (table->data == NULL) {
+      return FONT_COMPRESSION_FAILURE();
+    }
+    memcpy(buf, table->data, table->length);
+  }
   if (PREDICT_FALSE(sz > table->length)) {
     memset(buf + table->length, 0, sz - table->length);
   }
