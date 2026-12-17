@@ -1384,6 +1384,9 @@ bool WriteHeaders(const uint8_t* data, size_t length, RebuildMetadata* metadata,
 }  // namespace
 
 size_t ComputeWOFF2FinalSize(const uint8_t* data, size_t length) {
+  if (data == nullptr) {
+    return 0;
+  }
   Buffer file(data, length);
   uint32_t total_length;
 
@@ -1396,12 +1399,18 @@ size_t ComputeWOFF2FinalSize(const uint8_t* data, size_t length) {
 
 bool ConvertWOFF2ToTTF(uint8_t *result, size_t result_length,
                        const uint8_t *data, size_t length) {
+  if (result == nullptr || data == nullptr) {
+    return FONT_COMPRESSION_FAILURE();
+  }
   WOFF2MemoryOut out(result, result_length);
   return ConvertWOFF2ToTTF(data, length, &out);
 }
 
 bool ConvertWOFF2ToTTF(const uint8_t* data, size_t length,
                        WOFF2Out* out) {
+  if (data == nullptr || out == nullptr) {
+    return FONT_COMPRESSION_FAILURE();
+  }
   RebuildMetadata metadata;
   WOFF2Header hdr;
   if (!ReadWOFF2Header(data, length, &hdr)) {
