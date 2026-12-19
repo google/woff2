@@ -166,7 +166,16 @@ bool NormalizeGlyphs(Font* font) {
     if (!WriteNormalizedLoca(index_fmt, num_glyphs, font)) {
       return FONT_COMPRESSION_FAILURE();
     }
-    head_table->buffer[51] = 1;
+    if (head_table->IsReused()) {
+       // The shared head table has no editable buffer of its own (see
+       // MakeEditableBuffer), and its indexToLocFormat must stay as it is
+       // for the font that owns it. Give this font its own copy instead.
+       head_table->buffer.resize(Round4(head_table->length));
+       memcpy(&head_table->buffer[0], head_table->data, head_table->length);
+       head_table->data = &head_table->buffer[0];
+       head_table->reuse_of = NULL;
+    }
+   head_table->buffer[51] = 1;
   }
 
   return true;
