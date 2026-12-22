@@ -166,6 +166,13 @@ bool NormalizeGlyphs(Font* font) {
     if (!WriteNormalizedLoca(index_fmt, num_glyphs, font)) {
       return FONT_COMPRESSION_FAILURE();
     }
+    // In a TTC, a shared (reused) 'head' table has no editable buffer:
+    // MakeEditableBuffer leaves it empty, so writing indexToLocFormat
+    // here would write through an empty buffer (ASan SEGV at 0x33).
+    // Fail gracefully instead.
+    if (head_table->IsReused() || head_table->buffer.size() <= 51) {
+      return FONT_COMPRESSION_FAILURE();
+    }
     head_table->buffer[51] = 1;
   }
 
