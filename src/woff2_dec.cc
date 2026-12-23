@@ -1311,7 +1311,12 @@ bool WriteHeaders(const uint8_t* data, size_t length, RebuildMetadata* metadata,
     for (auto& ttc_font : hdr->ttc_fonts) {
       std::map<uint32_t, uint16_t> sorted_index_by_tag;
       for (auto table_index : ttc_font.table_indices) {
-        sorted_index_by_tag[hdr->tables[table_index].tag] = table_index;
+        if (PREDICT_FALSE(!sorted_index_by_tag
+                               .emplace(hdr->tables[table_index].tag,
+                                        table_index)
+                               .second)) {
+          return FONT_COMPRESSION_FAILURE();
+        }
       }
       uint16_t index = 0;
       for (auto& i : sorted_index_by_tag) {
@@ -1321,6 +1326,11 @@ bool WriteHeaders(const uint8_t* data, size_t length, RebuildMetadata* metadata,
   } else {
     // non-collection; we can just sort the tables
     std::sort(sorted_tables.begin(), sorted_tables.end());
+    for (uint16_t i = 1; i < hdr->num_tables; ++i) {
+      if (PREDICT_FALSE(sorted_tables[i].tag == sorted_tables[i - 1].tag)) {
+        return FONT_COMPRESSION_FAILURE();
+      }
+    }
   }
 
   // Start building the font
