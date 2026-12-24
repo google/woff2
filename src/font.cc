@@ -75,7 +75,8 @@ bool ReadTrueTypeFont(Buffer* file, const uint8_t* data, size_t len,
         !file->ReadU32(&table.length)) {
       return FONT_COMPRESSION_FAILURE();
     }
-    if ((table.offset & 3) != 0 ||
+    if ((table.tag & 0x80808080) != 0 ||
+        (table.offset & 3) != 0 ||
         table.length > len ||
         len - table.length < table.offset) {
       return FONT_COMPRESSION_FAILURE();
