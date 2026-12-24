@@ -269,9 +269,13 @@ bool ConvertTTFToWOFF2(const uint8_t *data, size_t length,
       if (tag & 0x80808080) continue;
       const Font::Table* table_to_store = font.FindTable(tag ^ 0x80808080);
       if (table_to_store == NULL) table_to_store = &original;
+      if (table_to_store->IsReused()) continue;
+      if (table_to_store->length > total_transform_length - transform_offset) {
+        return FONT_COMPRESSION_FAILURE();
+      }
 
       StoreBytes(table_to_store->data, table_to_store->length,
-                 &transform_offset, &transform_buf[0]);
+                 &transform_offset, transform_buf.data());
     }
   }
 
