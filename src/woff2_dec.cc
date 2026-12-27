@@ -54,6 +54,8 @@ const int FLAG_WE_HAVE_INSTRUCTIONS = 1 << 8;
 const int FLAG_OVERLAP_SIMPLE_BITMAP = 1 << 0;
 
 const size_t kCheckSumAdjustmentOffset = 8;
+const size_t kIndexToLocFormatOffset = 50;
+const size_t kNumGlyphsOffset = 4;
 
 const size_t kEndPtsOfContoursOffset = 10;
 const size_t kCompositeGlyphBegin = 10;
@@ -721,6 +723,69 @@ bool ReadNumHMetrics(const uint8_t* data, size_t data_size,
   return true;
 }
 
+// Collects the xMin of each glyph from 'glyf' and 'loca' tables that are stored
+// without the glyf transform. The xMin of an empty glyph is 0.
+bool ReadUntransformedXMins(const uint8_t* transformed_buf,
+                            uint32_t transformed_buf_size,
+                            std::vector<Table*>* tables,
+                            WOFF2FontInfo* info) {
+  const Table* glyf_table = FindTable(tables, kGlyfTableTag);
+  const Table* head_table = FindTable(tables, kHeadTableTag);
+  const Table* loca_table = FindTable(tables, kLocaTableTag);
+  const Table* maxp_table = FindTable(tables, kMaxpTableTag);
+  for (const Table* table : {glyf_table, head_table, loca_table, maxp_table}) {
+    if (PREDICT_FALSE(table == NULL ||
+                      static_cast<uint64_t>(table->src_offset) +
+                              table->src_length > transformed_buf_size)) {
+      return FONT_COMPRESSION_FAILURE();
+    }
+  }
+
+  Buffer head(transformed_buf + head_table->src_offset, head_table->src_length);
+  Buffer maxp(transformed_buf + maxp_table->src_offset, maxp_table->src_length);
+  if (PREDICT_FALSE(!head.Skip(kIndexToLocFormatOffset) ||
+                    !head.ReadU16(&info->index_format) ||
+                    !maxp.Skip(kNumGlyphsOffset) ||
+                    !maxp.ReadU16(&info->num_glyphs))) {
+    return FONT_COMPRESSION_FAILURE();
+  }
+
+  Buffer glyf(transformed_buf + glyf_table->src_offset, glyf_table->src_length);
+  Buffer loca(transformed_buf + loca_table->src_offset, loca_table->src_length);
+  auto read_offset = [&loca, info](uint32_t* offset) -> bool {
+    if (info->index_format != 0) {
+      return loca.ReadU32(offset);
+    }
+    uint16_t half_offset;
+    if (PREDICT_FALSE(!loca.ReadU16(&half_offset))) {
+      return false;
+    }
+    *offset = 2 * static_cast<uint32_t>(half_offset);
+    return true;
+  };
+
+  info->x_mins.assign(info->num_glyphs, 0);
+  uint32_t start;
+  if (PREDICT_FALSE(!read_offset(&start))) {
+    return FONT_COMPRESSION_FAILURE();
+  }
+  for (uint32_t i = 0; i < info->num_glyphs; ++i) {
+    uint32_t end;
+    if (PREDICT_FALSE(!read_offset(&end) || end < start)) {
+      return FONT_COMPRESSION_FAILURE();
+    }
+    if (end > start) {
+      // xMin follows numberOfContours
+      if (PREDICT_FALSE(!glyf.set_offset(start) || !glyf.Skip(2) ||
+                        !glyf.ReadS16(&info->x_mins[i]))) {
+        return FONT_COMPRESSION_FAILURE();
+      }
+    }
+    start = end;
+  }
+  return true;
+}
+
 // http://dev.w3.org/webfonts/WOFF2/spec/Overview.html#hmtx_table_format
 bool ReconstructTransformedHmtx(const uint8_t* transformed_buf,
                                 size_t transformed_size,
@@ -1043,6 +1108,12 @@ bool ReconstructFont(uint8_t* transformed_buf,
           checksum = loca_checksum;
         } else if (table.tag == kHmtxTableTag) {
           table.dst_offset = static_cast<uint32_t>(dest_offset);
+          if (glyf_table != NULL &&
+              (glyf_table->flags & kWoff2FlagsTransform) == 0 &&
+              PREDICT_FALSE(!ReadUntransformedXMins(transformed_buf,
+                  transformed_buf_size, &tables, info))) {
+            return FONT_COMPRESSION_FAILURE();
+          }
           // Tables are sorted so all the info we need has been gathered.
           if (PREDICT_FALSE(!ReconstructTransformedHmtx(
               transformed_buf + table.src_offset, table.src_length,
