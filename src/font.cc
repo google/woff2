@@ -9,6 +9,7 @@
 #include "./font.h"
 
 #include <algorithm>
+#include <limits>
 
 #include "./buffer.h"
 #include "./port.h"
@@ -197,24 +198,69 @@ bool ReadFontCollection(const uint8_t* data, size_t len,
   return ReadTrueTypeCollection(&file, data, len, font_collection);
 }
 
+namespace {
+
+// True when [offset, offset + n) fits in a buffer of dst_size bytes,
+// without overflowing size_t.
+bool HasRoom(size_t dst_size, size_t offset, size_t n) {
+  return offset <= dst_size && n <= dst_size - offset;
+}
+
+size_t SaturatingAdd(size_t a, size_t b) {
+  if (b > std::numeric_limits<size_t>::max() - a) {
+    return std::numeric_limits<size_t>::max();
+  }
+  return a + b;
+}
+
+size_t CapSize(uint64_t value) {
+  if (value > std::numeric_limits<size_t>::max()) {
+    return std::numeric_limits<size_t>::max();
+  }
+  return static_cast<size_t>(value);
+}
+
+}  // namespace
+
 size_t FontFileSize(const Font& font) {
-  size_t max_offset = 12ULL + 16ULL * font.num_tables;
+  uint64_t num_entries = std::max<uint64_t>(font.num_tables,
+                                            font.tables.size());
+  uint64_t max_offset = kSfntHeaderSize + kSfntEntrySize * num_entries;
   for (const auto& i : font.tables) {
     const Font::Table& table = i.second;
-    size_t padding_size = (4 - (table.length & 3)) & 3;
-    size_t end_offset = (padding_size + table.offset) + table.length;
+    uint64_t padding_size = (4 - (table.length & 3)) & 3;
+    uint64_t end_offset = static_cast<uint64_t>(table.offset) +
+                          table.length + padding_size;
     max_offset = std::max(max_offset, end_offset);
   }
-  return max_offset;
+  return CapSize(max_offset);
 }
 
 size_t FontCollectionFileSize(const FontCollection& font_collection) {
+  if (font_collection.fonts.empty()) {
+    return 0;
+  }
+  if (font_collection.flavor != kTtcFontFlavor) {
+    return FontFileSize(font_collection.fonts[0]);
+  }
+  // The TTC header and every sub-font directory are written before the
+  // table data, so they count towards the size even when the tables
+  // themselves sit at low offsets.
+  size_t header_size = SaturatingAdd(
+      12, SaturatingAdd(4 * font_collection.fonts.size(),
+                        font_collection.header_version == 0x00020000
+                            ? 12
+                            : 0));
+  size_t directories_size = header_size;
   size_t max_offset = 0;
-  for (auto& font : font_collection.fonts) {
-    // font file size actually just finds max offset
+  for (const auto& font : font_collection.fonts) {
+    directories_size = SaturatingAdd(
+        directories_size,
+        SaturatingAdd(kSfntHeaderSize,
+                      kSfntEntrySize * font.tables.size()));
     max_offset = std::max(max_offset, FontFileSize(font));
   }
-  return max_offset;
+  return std::max(directories_size, max_offset);
 }
 
 bool WriteFont(const Font& font, uint8_t* dst, size_t dst_size) {
@@ -224,7 +270,8 @@ bool WriteFont(const Font& font, uint8_t* dst, size_t dst_size) {
 
 bool WriteTableRecord(const Font::Table* table, size_t* offset, uint8_t* dst,
                       size_t dst_size) {
-  if (dst_size < *offset + kSfntEntrySize) {
+  if (table == NULL || offset == NULL || dst == NULL ||
+      !HasRoom(dst_size, *offset, kSfntEntrySize)) {
     return FONT_COMPRESSION_FAILURE();
   }
   if (table->IsReused()) {
@@ -245,20 +292,15 @@ bool WriteTable(const Font::Table& table, size_t* offset, uint8_t* dst,
 
   // Write the actual table data if it's the first time we've seen it
   if (!table.IsReused()) {
-    if (table.offset + table.length < table.offset ||
-        dst_size < table.offset + table.length) {
+    size_t padding_size = (4 - (table.length & 3)) & 3;
+    uint64_t padded_end = static_cast<uint64_t>(table.offset) +
+                          table.length + padding_size;
+    if (padded_end > dst_size ||
+        (table.length > 0 && table.data == NULL)) {
       return FONT_COMPRESSION_FAILURE();
     }
     if (table.length > 0) {
-      if (table.data == NULL) {
-        return FONT_COMPRESSION_FAILURE();
-      }
       memcpy(dst + table.offset, table.data, table.length);
-    }
-    size_t padding_size = (4 - (table.length & 3)) & 3;
-    if (table.offset + table.length + padding_size < padding_size ||
-        dst_size < table.offset + table.length + padding_size) {
-      return FONT_COMPRESSION_FAILURE();
     }
     if (padding_size > 0) {
       memset(dst + table.offset + table.length, 0, padding_size);
@@ -269,7 +311,10 @@ bool WriteTable(const Font::Table& table, size_t* offset, uint8_t* dst,
 
 bool WriteFont(const Font& font, size_t* offset, uint8_t* dst,
                size_t dst_size) {
-  if (dst_size < 12ULL + 16ULL * font.num_tables) {
+  size_t directory_size = SaturatingAdd(
+      kSfntHeaderSize, kSfntEntrySize * font.tables.size());
+  if (offset == NULL || dst == NULL ||
+      !HasRoom(dst_size, *offset, directory_size)) {
     return FONT_COMPRESSION_FAILURE();
   }
   StoreU32(font.flavor, offset, dst);
@@ -294,9 +339,22 @@ bool WriteFontCollection(const FontCollection& font_collection, uint8_t* dst,
                          size_t dst_size) {
   size_t offset = 0;
 
+  if (dst == NULL || font_collection.fonts.empty()) {
+    return FONT_COMPRESSION_FAILURE();
+  }
+
   // It's simpler if this just a simple sfnt
   if (font_collection.flavor != kTtcFontFlavor) {
     return WriteFont(font_collection.fonts[0], &offset, dst, dst_size);
+  }
+
+  size_t header_size = SaturatingAdd(
+      12, SaturatingAdd(4 * font_collection.fonts.size(),
+                        font_collection.header_version == 0x00020000
+                            ? 12
+                            : 0));
+  if (!HasRoom(dst_size, 0, header_size)) {
+    return FONT_COMPRESSION_FAILURE();
   }
 
   // Write TTC header

@@ -367,6 +367,38 @@ bool TestWriteFontRejectsNonEmptyTableWithNullData() {
   return true;
 }
 
+bool TestWriteFontCollectionRejectsUndersizedBuffer() {
+  // Three sub-fonts sharing one 'head' table at offset 28. Serializing
+  // needs the 24-byte TTC header plus three 28-byte directories, 108
+  // bytes in all, even though the table data ends at byte 80.
+  std::vector<uint8_t> ttc(108, 0);
+  WriteU32BE(&ttc[0], kTtcFontFlavor);
+  WriteU32BE(&ttc[4], 0x00010000);
+  WriteU32BE(&ttc[8], 3);
+  WriteU32BE(&ttc[12], 24);
+  WriteU32BE(&ttc[16], 52);
+  WriteU32BE(&ttc[20], 80);
+  for (int i = 0; i < 3; i++) {
+    const size_t dir = 24 + 28 * i;
+    WriteU32BE(&ttc[dir], 0x00010000);
+    WriteU16BE(&ttc[dir + 4], 1);
+    WriteU32BE(&ttc[dir + 12], kHeadTableTag);
+    WriteU32BE(&ttc[dir + 20], 28);
+    WriteU32BE(&ttc[dir + 24], 52);
+  }
+
+  FontCollection collection;
+  EXPECT_TRUE(ReadFontCollection(ttc.data(), ttc.size(), &collection));
+  EXPECT_EQ(FontCollectionFileSize(collection), 108u);
+
+  std::vector<uint8_t> out(108, 0);
+  EXPECT_TRUE(WriteFontCollection(collection, out.data(), out.size()));
+  EXPECT_FALSE(WriteFontCollection(collection, out.data(), 107));
+  EXPECT_FALSE(WriteFontCollection(collection, out.data(), 80));
+  EXPECT_FALSE(WriteFontCollection(collection, NULL, 108));
+  return true;
+}
+
 }  // namespace
 }  // namespace woff2
 
@@ -393,6 +425,9 @@ int main() {
     return 1;
   }
   if (!woff2::TestWriteFontRejectsNonEmptyTableWithNullData()) {
+    return 1;
+  }
+  if (!woff2::TestWriteFontCollectionRejectsUndersizedBuffer()) {
     return 1;
   }
   printf("All normalize_test checks passed.\n");
