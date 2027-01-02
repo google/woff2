@@ -563,6 +563,12 @@ bool ReconstructGlyf(const uint8_t* data, Table* glyf_table,
         }
         total_n_points += n_points_contour;
       }
+      // A simple glyph's endPtsOfContours are uint16, so the total number of
+      // points cannot exceed 65536. Reject larger counts before allocating
+      // the points and glyph buffers.
+      if (PREDICT_FALSE(total_n_points > 65536)) {
+        return FONT_COMPRESSION_FAILURE();
+      }
       unsigned int flag_size = total_n_points;
       if (PREDICT_FALSE(
           flag_size > flag_stream.length() - flag_stream.offset())) {
